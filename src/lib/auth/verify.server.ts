@@ -1,4 +1,5 @@
 import { getRequest } from "@tanstack/react-start/server";
+import { canUseLocalFixtureUser } from "./config.server";
 import { gateIdentityEnabled } from "./gate-identity.server";
 import { auth, authConfigured } from "./server";
 
@@ -20,13 +21,13 @@ export { authConfigured };
 
 if (databaseConfigured && !authConfigured) {
   console.error(
-    "[auth] DATABASE_URL is set but auth is disabled (VITE_AUTH_ENABLED=false) " +
+    "[auth] DATABASE_URL is set but federated auth is not configured " +
       "— requireUserId() will reject every request (fail closed) rather than " +
       "share one dev user on a real database.",
   );
 }
 
-/** Dev fallback user id, used only when auth is disabled (VITE_AUTH_ENABLED=false). */
+/** Disposable fixture identity for explicitly enabled loopback development. */
 export const DEV_USER_ID = "dev-user";
 
 /**
@@ -73,23 +74,13 @@ export async function getSessionUser(
 /**
  * Resolve the current user id for a server function, or throw when unauthorized.
  * Prefer `authMiddleware` (`./middleware`), which calls this for you.
- * - Auth enabled -> the verified session user id; throws
- *   `UnauthorizedError` when signed out. Works in the sandbox preview too (real
- *   sign-in via the baked preview client).
- * - Auth disabled (`VITE_AUTH_ENABLED=false`) + `DATABASE_URL` set -> throw (fail
- *   closed): one shared dev user on a real database would let every visitor
- *   read/write everyone's rows.
- * - Auth disabled + no database -> the shared dev user id.
+ * An explicitly enabled, local development fixture is the only exception to
+ * requiring a verified session. Missing configuration otherwise fails closed.
  */
 export async function requireUserId(bearerToken?: string): Promise<string> {
   if (!authConfigured && !gateIdentityEnabled()) {
-    if (databaseConfigured) {
-      throw new Error(
-        "Auth is disabled (VITE_AUTH_ENABLED=false) but DATABASE_URL is set — " +
-          "refusing to fall back to the shared dev user against a real database.",
-      );
-    }
-    return DEV_USER_ID;
+    if (canUseLocalFixtureUser(process.env, getRequest())) return DEV_USER_ID;
+    throw new UnauthorizedError();
   }
   const user = await getSessionUser(bearerToken);
   if (!user) throw new UnauthorizedError();
